@@ -9,7 +9,7 @@ authors = ["Fergus In London <fergus@fergus.london>"]
 [tool.poetry.dependencies]
 python = "^3.11"
 tapo = "^0.11.0"
-prometheus-client = "^0.26.0"
+prometheus-client = "^0.27.0"
 click = "^8.0.4"
 loguru = "^0.8.0"
 PyYAML = "^6.0"
