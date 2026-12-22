@@ -153,48 +153,38 @@ class Collector:
         call requires a `start_date` aligned to Jan 1 of some year, and returns up
         to 12 entries from that year (current/running month not included). We work
         out which (year, month) we want, query that year, and match by
-        `start_date_time` prefix rather than by position.
+        `start_date_time` rather than by position. Entries start at the device's
+        local midnight but are dated in UTC, so months are compared in the
+        device's timezone.
         """
-        now = datetime.now()
-        if now.month == 1:
-            target_year, target_month = now.year - 1, 12
-        else:
-            target_year, target_month = now.year, now.month - 1
+        async def fetch():
+            timezone = (await device.get_timezone()).timezone
+            now = datetime.now(timezone)
+            if now.month == 1:
+                target = now.year - 1, 12
+            else:
+                target = now.year, now.month - 1
+            result = await device.get_energy_data(
+                EnergyDataInterval.Monthly, datetime(target[0], 1, 1), timezone=timezone
+            )
+            return timezone, target, result.entries
 
         try:
-            start = datetime(target_year, 1, 1)
-
-            async def fetch():
-                return await device.get_energy_data(EnergyDataInterval.Monthly, start)
-
-            result = self.loop.run_until_complete(fetch())
+            timezone, target, entries = self.loop.run_until_complete(fetch())
         except Exception:
             logger.exception("failed to fetch monthly history", extra={
                 "ip": ip_address, "room": room,
             })
             return None
 
-        try:
-            data = result.to_dict() if hasattr(result, "to_dict") else None
-            entries = data.get("entries", []) if isinstance(data, dict) else getattr(result, "entries", [])
-        except Exception:
-            logger.exception("could not read entries from energy data response")
-            return None
-
-        target_prefix = f"{target_year:04d}-{target_month:02d}"
         for entry in entries:
-            sdt = entry.get("start_date_time") if isinstance(entry, dict) else getattr(entry, "start_date_time", None)
-            if str(sdt).startswith(target_prefix):
-                value = entry.get("energy") if isinstance(entry, dict) else getattr(entry, "energy", None)
-                if isinstance(value, (int, float)):
-                    return value
+            start = entry.start_date_time.astimezone(timezone)
+            if (start.year, start.month) == target:
+                return entry.energy
 
         logger.warning("could not find entry for target month in monthly history", extra={
-            "ip": ip_address, "room": room, "target": target_prefix,
-            "available": [
-                (entry.get("start_date_time") if isinstance(entry, dict) else getattr(entry, "start_date_time", None))
-                for entry in entries
-            ],
+            "ip": ip_address, "room": room, "target": f"{target[0]:04d}-{target[1]:02d}",
+            "available": [str(entry.start_date_time) for entry in entries],
         })
         return None
 
